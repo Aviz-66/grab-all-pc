@@ -1,0 +1,35 @@
+name: Update docs/latest.json
+
+# Keeps docs/latest.json (website download buttons + PC app updater
+# fallback manifest) in sync with the newest published release, so
+# nobody has to edit it by hand after a release.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  update-latest-json:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Regenerate docs/latest.json from the release
+        run: python3 .github/scripts/update_latest_json.py
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- docs/latest.json; then
+            echo "docs/latest.json already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/latest.json
+          git commit -m "Update docs/latest.json for ${{ github.event.release.tag_name }}"
+          git push

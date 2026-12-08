@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GrabAll — Download Manager for Windows, Linux &amp; macOS</title>
+<meta name="description" content="GrabAll is a fast, free download manager for Windows, Linux and macOS. Multi-site downloads, playlists, Turbo speeds and more. Your downloads stay on your device.">
+<link rel="icon" type="image/png" href="assets/icon-512.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="nav" id="site-nav">
+  <a class="brand" href="#top">
+    <img src="assets/icon-512.png" alt="GrabAll logo" class="brand-logo">
+    <span>GrabAll</span>
+  </a>
+  <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="nav-links">&#9776;</button>
+  <nav id="nav-links">
+    <a href="#download">Download</a>
+    <a href="#features">Features</a>
+    <a href="#setup">Setup</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <img src="assets/icon-512.png" alt="GrabAll logo" class="hero-logo">
+    <h1>Download anything.<br>Your files, your device.</h1>
+    <p class="tagline">GrabAll is a fast, free download manager for Windows, Linux and macOS.
+      Multi-site downloads, playlists and Turbo speeds — with no account, no ads,
+      and nothing uploaded anywhere.</p>
+    <div class="hero-buttons">
+      <a class="btn btn-primary" id="hero-pc-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-windows-amd64.zip">
+        Download for Windows <span class="btn-sub" id="hero-pc-meta">v2.5.5 · 3.3 MB</span>
+      </a>
+      <a class="btn btn-secondary" href="#download">
+        Linux &amp; macOS <span class="btn-sub">all platforms</span>
+      </a>
+    </div>
+    <p class="hero-note">Free forever. No account. No tracking.</p>
+  </section>
+
+  <section id="download" class="section">
+    <h2>Download</h2>
+    <p class="section-sub">Always the latest release. Downloads come straight from the official GitHub releases.</p>
+    <div class="cards">
+      <article class="card">
+        <h3>💻 GrabAll for PC</h3>
+        <p class="version">Version <strong id="pc-version">2.5.5</strong> · <span id="pc-date">Nov 27, 2026</span></p>
+        <ul>
+          <li>IDM-style queue with Turbo multi-connection downloads</li>
+          <li>Browser extension grabs links and cookies for you</li>
+          <li>Playlists, clipboard watch and download scheduler</li>
+        </ul>
+        <a class="btn btn-primary" id="pc-windows-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-windows-amd64.zip">Download for Windows · <span id="pc-windows-size">3.3 MB</span></a>
+        <div class="alt-links">
+          <a id="pc-windows-installer-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/GrabAll-Setup-windows-amd64.exe">Windows installer (.exe)</a> ·
+          <a id="pc-linux-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-linux-amd64.tar.gz">Linux (amd64)</a> ·
+          <a id="pc-linux-arm-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-linux-arm64.tar.gz">Linux (arm64)</a> ·
+          <a id="pc-macos-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-darwin-arm64.tar.gz">macOS (Apple Silicon)</a> ·
+          <a id="pc-macos-intel-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-darwin-amd64.tar.gz">macOS (Intel)</a> ·
+          <a id="pc-extension-btn" href="https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-extension.zip">Browser extension</a>
+        </div>
+        <p class="fine">Windows 10 / 11 (x64), Linux and macOS. The extension needs Chrome / Edge / Brave or Firefox.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <h2>Everything you need, nothing you don&rsquo;t</h2>
+    <div class="features">
+      <div class="feature"><h3>🌐 Multi-site downloads</h3><p>YouTube, TikTok, Instagram, Facebook and generic links — one app for all of them.</p></div>
+      <div class="feature"><h3>⚡ Turbo mode</h3><p>Multi-connection downloads that split files into segments for maximum speed.</p></div>
+      <div class="feature"><h3>📋 Playlists &amp; batch</h3><p>Paste a playlist or a bunch of links and let GrabAll work through the queue.</p></div>
+      <div class="feature"><h3>⏸️ Pause &amp; resume</h3><p>Downloads survive network switches, VPN toggles and app restarts.</p></div>
+      <div class="feature"><h3>📎 Clipboard watch</h3><p>Copy a link and GrabAll offers to download it — no pasting around.</p></div>
+      <div class="feature"><h3>🕒 Download scheduler</h3><p>Queue downloads for later and let them run when it suits you.</p></div>
+      <div class="feature"><h3>🍪 Cookie import</h3><p>Import your browser session to download age-restricted or logged-in content you have access to.</p></div>
+      <div class="feature"><h3>🔒 Private by design</h3><p>No account, no ads, no trackers. Downloads happen on your device and stay there.</p></div>
+    </div>
+  </section>
+
+  <section id="setup" class="section">
+    <h2>Get connected in minutes</h2>
+    <div class="cards">
+      <article class="card">
+        <h3>Windows</h3>
+        <ol class="steps">
+          <li><strong>Download and run the app.</strong> It runs from one small file — no installer needed (or use the .exe installer if you prefer).</li>
+          <li><strong>Add the browser extension</strong> from the download above, so links and cookies flow to the app.</li>
+          <li><strong>Copy any link</strong> and GrabAll offers to download it, or paste it in the queue.</li>
+        </ol>
+      </article>
+      <article class="card">
+        <h3>Linux / macOS</h3>
+        <ol class="steps">
+          <li><strong>Download and extract</strong> the tar.gz for your system above.</li>
+          <li><strong>Run the graball binary</strong> from the extracted folder.</li>
+          <li><strong>Add the browser extension</strong>, then copy any link or paste it in the queue.</li>
+        </ol>
+      </article>
+    </div>
+    <p class="fair-use"><strong>Please use GrabAll fairly:</strong> download videos you own, or that are free to
+      download. Respect creators and copyright — GrabAll is a tool, how you use it is your responsibility.</p>
+  </section>
+
+  <section id="faq" class="section">
+    <h2>FAQ</h2>
+    <div class="faq-list">
+      <details><summary>Is GrabAll free?</summary><p>Yes — free, with no ads, no premium tier and no account.</p></details>
+      <details><summary>Is there a phone version?</summary><p>GrabAll for PC is Windows, Linux and macOS only.</p></details>
+      <details><summary>Does GrabAll upload or track anything?</summary><p>No. Downloads happen on your device, and the app has no analytics or tracking. The PC app talks only to your own machine and to the sites you download from.</p></details>
+      <details><summary>Where do I report a bug or ask for a feature?</summary><p>Open an issue on the GrabAll PC repository on GitHub — link in the footer.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>GrabAll — made for people who just want their files.</p>
+  <p><a href="https://github.com/Aviz-66/grab-all-pc">GrabAll PC on GitHub</a> ·
+     <a href="https://github.com/Aviz-66/grab-all-pc/releases">All releases</a></p>
+  <p class="fine">Downloads come straight from the official GitHub releases of this repository.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

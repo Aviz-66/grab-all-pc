@@ -30,7 +30,7 @@ const (
 	defaultUpdateLatestRedirectURL = "https://github.com/Aviz-66/grab-all-pc/releases/latest"
 	defaultReleaseTagURLBase       = "https://github.com/Aviz-66/grab-all-pc/releases/tag/"
 	defaultReleaseDownloadBase     = "https://github.com/Aviz-66/grab-all-pc/releases/download/"
-	defaultUpdateManifestURL       = "https://raw.githubusercontent.com/Avishka-55/graball-website/main/latest.json"
+	defaultUpdateManifestURL       = "https://raw.githubusercontent.com/Aviz-66/grab-all-pc/main/docs/latest.json"
 
 	updateCheckCacheTTL = 10 * time.Minute
 	maxUpdateEntryBytes = 128 << 20 // 128 MiB safety cap per extracted entry

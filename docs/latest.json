@@ -1,0 +1,52 @@
+{
+  "pc": {
+    "downloads": {
+      "extension": {
+        "file": "graball-extension.zip",
+        "sha256": "8187a647cad2781c99ca5e66802709b2fd2f27826407ba3a3b55136792a597b9",
+        "size_bytes": 44650,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-extension.zip"
+      },
+      "linux_amd64": {
+        "file": "graball-linux-amd64.tar.gz",
+        "sha256": "2f1cf554755461c0599d121e83f587b85957a3738317cfd37710b571a0efabb7",
+        "size_bytes": 3220826,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-linux-amd64.tar.gz"
+      },
+      "linux_arm64": {
+        "file": "graball-linux-arm64.tar.gz",
+        "sha256": "cbc34c00c9b4687e944217557242e7f10dbd099c9f23dc350401a7d517f056e0",
+        "size_bytes": 2967235,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-linux-arm64.tar.gz"
+      },
+      "macos_amd64": {
+        "file": "graball-darwin-amd64.tar.gz",
+        "sha256": "9d740cd0d8d98afaede8d95ca68e33b2e143ac6984f3a25acaddd8a52c7e640b",
+        "size_bytes": 3269438,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-darwin-amd64.tar.gz"
+      },
+      "macos_arm64": {
+        "file": "graball-darwin-arm64.tar.gz",
+        "sha256": "7650e3d91e600b6039c4c0b2d39cc80a09fb028a6aa4ff8c5c5eebec70c4b568",
+        "size_bytes": 3074924,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-darwin-arm64.tar.gz"
+      },
+      "windows": {
+        "file": "graball-windows-amd64.zip",
+        "sha256": "14291932aac6b826450a51281474685d178959927e1d94e9ed76aedce3059497",
+        "size_bytes": 3453802,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/graball-windows-amd64.zip"
+      },
+      "windows_installer": {
+        "file": "GrabAll-Setup-windows-amd64.exe",
+        "sha256": "0da403d8405eef44d932a14d9e594cfbf5b4a8c4cfe24710d27cfc027673d1e0",
+        "size_bytes": 2925651,
+        "url": "https://github.com/Aviz-66/grab-all-pc/releases/download/v2.5.5/GrabAll-Setup-windows-amd64.exe"
+      }
+    },
+    "published_at": "2026-11-27T15:12:38Z",
+    "tag": "v2.5.5",
+    "version": "2.5.5"
+  },
+  "updated_at": "2026-12-08T05:50:00Z"
+}
