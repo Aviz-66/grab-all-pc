@@ -9,7 +9,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "2.5.5"
+  !define APP_VERSION "2.5.6"
 !endif
 !ifndef SOURCE_DIR
   !define SOURCE_DIR "stage_win"
@@ -103,6 +103,12 @@ Section "${APP_NAME} + Extension (Required)" SecCore
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTALL_REG_KEY}" "EstimatedSize" "$0"
+
+  ; Register per-user graball:// protocol handler so browser extensions can auto-start GrabAll
+  WriteRegStr HKCU "Software\Classes\graball" "" "URL:GrabAll Protocol"
+  WriteRegStr HKCU "Software\Classes\graball" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\graball\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegStr HKCU "Software\Classes\graball\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
@@ -133,6 +139,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\cache"
   RMDir /r "$INSTDIR\plugins"
+  RMDir /r "$INSTDIR\native-host"
   ; Remove install dir only if empty (preserves user config.json/queue.json if present, or removes cleanly)
   RMDir "$INSTDIR"
 
@@ -141,5 +148,10 @@ Section "Uninstall"
 
   DeleteRegValue HKCU "${RUN_REG_KEY}" "GrabAll"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "GrabAll"
+  DeleteRegKey HKCU "Software\Classes\graball"
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.graball.launcher"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.graball.launcher"
+  DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.graball.launcher"
+  DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\com.graball.launcher"
   DeleteRegKey HKCU "${UNINSTALL_REG_KEY}"
 SectionEnd

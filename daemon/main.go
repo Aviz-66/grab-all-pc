@@ -52,6 +52,25 @@ func resolveAppFilePath(flagVal, defaultName string) string {
 }
 
 func main() {
+	// Handle Chrome/Brave/Edge Native Messaging auto-launch BEFORE flag.Parse()
+	// because Chromium passes chrome-extension://<id>/ and --parent-window=<hwnd>.
+	if isNativeMessagingInvocation(os.Args[1:]) {
+		if runtime.GOOS == "windows" {
+			if exeDir := executableDir(); exeDir != "" {
+				_ = os.Chdir(exeDir)
+			}
+		}
+		cfg, _ := LoadConfig(resolveAppFilePath("config.json", "config.json"))
+		runNativeMessagingHost(cfg)
+		os.Exit(0)
+	}
+
+	// Handle graball://start or graball://show protocol launches before flag.Parse().
+	isProtoLaunch, protoShowWindow, cleanedArgs := parseProtocolLaunchArgs(os.Args[1:])
+	if isProtoLaunch {
+		os.Args = append([]string{os.Args[0]}, cleanedArgs...)
+	}
+
 	var (
 		portFlag        = flag.Int("port", 0, "Server port (default: 17890 or config)")
 		configPathFlag  = flag.String("config", "config.json", "Path to config file")
@@ -62,6 +81,9 @@ func main() {
 		waitPIDFlag     = flag.Int("wait-pid", 0, "Wait for previous GrabAll PID to exit before starting")
 	)
 	flag.Parse()
+	if isProtoLaunch && !protoShowWindow {
+		*trayFlag = true
+	}
 
 	if *waitPIDFlag > 0 {
 		waitForParentPIDExit(*waitPIDFlag, 6*time.Second)
@@ -93,10 +115,21 @@ func main() {
 		cfg.DownloadDir = *downloadDirFlag
 	}
 
+	// Quiet graball://start protocol ping: if already running, exit silently without stealing focus.
+	if isProtoLaunch && !protoShowWindow && isDaemonReachable(cfg) {
+		os.Exit(0)
+	}
+
 	// Single-instance check on Windows: bring existing GrabAll window to front if already running
 	if !*headlessFlag && activateExistingInstance(cfg) {
 		os.Exit(0)
 	}
+
+	// Keep per-user protocol handler (graball://) and Native Messaging manifest path fresh
+	go func() {
+		registerURLProtocolHandler()
+		registerNativeMessagingHost("")
+	}()
 
 	// Ensure download directory exists
 	if err := os.MkdirAll(cfg.GetDownloadDir(), 0755); err != nil {

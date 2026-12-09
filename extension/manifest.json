@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GrabAll Download Manager",
-  "version": "2.5.5",
+  "version": "2.5.6",
   "description": "Ultra-lean download manager extension with yt-dlp & cookie handoff for Brave & Chromium",
   "permissions": [
     "cookies",
@@ -10,7 +10,8 @@
     "storage",
     "activeTab",
     "tabs",
-    "contextMenus"
+    "contextMenus",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -38,9 +39,5 @@
       "js": ["content.js"],
       "run_at": "document_idle"
     }
-  ],
-  "options_ui": {
-    "page": "options.html",
-    "open_in_tab": false
-  }
+  ]
 }

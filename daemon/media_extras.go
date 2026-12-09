@@ -936,55 +936,70 @@ func runYtDlpPreviewProbe(ctx context.Context, cfg *Config, req previewProbeRequ
 	args := buildYtDlpProbeArgs(cacheDir, downloadDir, "", "best", req.VideoCodec, req.CookieFile, hasFFmpeg)
 	args = append(args, req.URL)
 
-	cmd := exec.CommandContext(probeCtx, binPath, args...)
-	configureSubprocess(cmd)
-	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to launch yt-dlp: %w", err)
-	}
+	runOnce := func(cmdArgs []string) ([]byte, error) {
+		cmd := exec.CommandContext(probeCtx, binPath, cmdArgs...)
+		configureSubprocess(cmd)
+		cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("failed to launch yt-dlp: %w", err)
+		}
 
-	var stderrLines []string
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			if t := cleanOutput(sc.Text()); t != "" {
-				stderrLines = append(stderrLines, t)
-				if len(stderrLines) > 20 {
-					stderrLines = stderrLines[len(stderrLines)-20:]
+		var stderrLines []string
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sc := bufio.NewScanner(stderr)
+			for sc.Scan() {
+				if t := cleanOutput(sc.Text()); t != "" {
+					stderrLines = append(stderrLines, t)
+					if len(stderrLines) > 20 {
+						stderrLines = stderrLines[len(stderrLines)-20:]
+					}
 				}
 			}
+		}()
+		rawOut, readErr := io.ReadAll(io.LimitReader(stdout, 32*1024*1024))
+		wg.Wait()
+		cmdErr := cmd.Wait()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-	}()
-	rawOut, readErr := io.ReadAll(io.LimitReader(stdout, 32*1024*1024))
-	wg.Wait()
-	cmdErr := cmd.Wait()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if probeCtx.Err() != nil {
-		return nil, fmt.Errorf("timed out reading media info")
-	}
-	if cmdErr != nil {
-		if detail := formatYtDlpStderrError(stderrLines); detail != "" {
-			return nil, fmt.Errorf("%s", detail)
+		if probeCtx.Err() != nil {
+			return nil, fmt.Errorf("timed out reading media info")
 		}
-		return nil, cmdErr
+		if cmdErr != nil {
+			if detail := formatYtDlpStderrError(stderrLines); detail != "" {
+				return nil, fmt.Errorf("%s", detail)
+			}
+			return nil, cmdErr
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		return rawOut, nil
 	}
-	if readErr != nil {
-		return nil, readErr
+
+	rawOut, err := runOnce(args)
+	if err != nil && ctx.Err() == nil && isYtDlpSSLCertError(err.Error()) {
+		if osCertPrimerFunc(probeCtx, req.URL) {
+			rawOut, err = runOnce(args)
+			if err != nil && ctx.Err() == nil && isYtDlpSSLCertError(err.Error()) {
+				rawOut, err = runOnce(appendNoCheckCertFlag(args))
+			}
+		} else {
+			return nil, formatYtDlpSSLCertHelpError(err)
+		}
 	}
-	return rawOut, nil
+	return rawOut, err
 }
 
 // PreviewMedia fetches (or reuses cached) yt-dlp metadata for a URL and returns

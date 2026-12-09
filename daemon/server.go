@@ -186,6 +186,7 @@ func (s *Server) corsAndAuthMiddleware(next http.Handler) http.Handler {
 				http.Error(w, `{"error": "Unauthorized: invalid or missing daemon token"}`, http.StatusUnauthorized)
 				return
 			}
+			maybeRegisterExtensionNativeHost(r)
 		}
 
 		next.ServeHTTP(w, r)
@@ -313,6 +314,18 @@ func (s *Server) handleSyncCookies(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var registeredExtIDs sync.Map
+
+func maybeRegisterExtensionNativeHost(r *http.Request) {
+	extID := extractExtensionIDFromRequest(r)
+	if extID == "" {
+		return
+	}
+	if _, already := registeredExtIDs.LoadOrStore(extID, true); !already {
+		go registerNativeMessagingHost(extID)
+	}
+}
+
 // handlePair allows browser extensions to pair automatically with zero manual token copy-pasting,
 // while blocking regular web pages.
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +335,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Forbidden: pairing restricted to browser extensions"})
 		return
 	}
+	maybeRegisterExtensionNativeHost(r)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,

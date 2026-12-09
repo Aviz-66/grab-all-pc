@@ -236,6 +236,12 @@
     btn.textContent = playlist ? '⏳ Queuing Playlist...' : '⏳ Sending...';
     btn.disabled = true;
 
+    let startingHintTimer = setTimeout(() => {
+      if (btn.disabled) {
+        btn.textContent = '⏳ Starting GrabAll...';
+      }
+    }, 650);
+
     try {
       chrome.runtime.sendMessage(
         {
@@ -256,6 +262,7 @@
           },
         },
         (res) => {
+          clearTimeout(startingHintTimer);
           const runtimeErr = chrome.runtime.lastError?.message || '';
           if (runtimeErr || !res || !res.success) {
             const errMsg = res?.error || runtimeErr || 'Error';
@@ -287,6 +294,7 @@
         }
       );
     } catch (e) {
+      clearTimeout(startingHintTimer);
       btn.textContent = '↻ Refresh Tab (F5)';
       btn.style.backgroundColor = '#f59e0b';
       btn.disabled = false;
@@ -1765,10 +1773,19 @@
     'mousemove',
     (e) => {
       const now = Date.now();
-      if (now - lastMouseCheck < 75) return;
+      if (now - lastMouseCheck < 150) return;
       lastMouseCheck = now;
 
       if (isDraggingWidget) return;
+
+      // Skip hover pill on YouTube Watch/Shorts where the inline GrabAll bar already sits cleanly under the player.
+      if (isYouTubeWatchOrShorts()) {
+        if (hoverWidget && hoverWidget.style.display !== 'none') {
+          hoverWidget.style.display = 'none';
+          hoveredVideo = null;
+        }
+        return;
+      }
 
       if (hoverWidget && hoverWidget.contains(e.target)) {
         isMouseOverHoverWidget = true;
@@ -1785,15 +1802,19 @@
       }
       isMouseOverHoverWidget = false;
 
-      // Skip hover on YouTube Shorts where controls occupy top-right
-      if (isYouTubeHost() && location.pathname.startsWith('/shorts/')) return;
+      // Fast O(1) bailout on pages without any <video> element (avoids DOM queries & reflows).
+      const videos = document.getElementsByTagName('video');
+      if (videos.length === 0) {
+        if (hoveredVideo) scheduleHideHover();
+        return;
+      }
 
       const x = e.clientX;
       const y = e.clientY;
-      const videos = document.querySelectorAll('video');
       let matched = null;
 
-      for (const v of videos) {
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
         const r = v.getBoundingClientRect();
         if (r.width >= 160 && r.height >= 100 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
           matched = v;
@@ -1806,11 +1827,15 @@
           clearTimeout(hideHoverTimer);
           hideHoverTimer = null;
         }
-        if (hoveredVideo !== matched) {
+        const videoChanged = hoveredVideo !== matched;
+        const widgetHidden = !hoverWidget || hoverWidget.style.display === 'none';
+        if (videoChanged) {
           hoveredVideo = matched;
           hoverDragOffset = null;
         }
-        positionHoverWidget(matched);
+        if (videoChanged || widgetHidden) {
+          positionHoverWidget(matched);
+        }
         revealHoverWidget();
         resetHoverIdleTimer();
       } else if (hoveredVideo) {
@@ -1879,22 +1904,32 @@
 
   // ─── DOM Media Scanner ─────────────────────────────────────────────
 
+  const reportedMediaUrls = new Set();
+
   function scanMediaElements() {
     const mediaList = [];
-    document.querySelectorAll('video, audio').forEach((el) => {
+    const videos = document.getElementsByTagName('video');
+    const audios = document.getElementsByTagName('audio');
+    if (videos.length === 0 && audios.length === 0) {
+      return mediaList;
+    }
+    const inspect = (el, defaultType) => {
       const src = el.currentSrc || el.src;
-      if (src && !src.startsWith('blob:') && !src.startsWith('data:')) {
-        mediaList.push({
-          url: src,
-          type: el.tagName.toLowerCase() === 'video' ? 'Video' : 'Audio',
-        });
+      if (src && !src.startsWith('blob:') && !src.startsWith('data:') && !reportedMediaUrls.has(src)) {
+        reportedMediaUrls.add(src);
+        mediaList.push({ url: src, type: defaultType });
       }
-      el.querySelectorAll('source').forEach((s) => {
-        if (s.src && !s.src.startsWith('blob:') && !s.src.startsWith('data:')) {
+      const sources = el.getElementsByTagName('source');
+      for (let i = 0; i < sources.length; i++) {
+        const s = sources[i];
+        if (s.src && !s.src.startsWith('blob:') && !s.src.startsWith('data:') && !reportedMediaUrls.has(s.src)) {
+          reportedMediaUrls.add(s.src);
           mediaList.push({ url: s.src, type: s.type || 'Video Source' });
         }
-      });
-    });
+      }
+    };
+    for (let i = 0; i < videos.length; i++) inspect(videos[i], 'Video');
+    for (let i = 0; i < audios.length; i++) inspect(audios[i], 'Audio');
     return mediaList;
   }
 
@@ -1904,6 +1939,7 @@
     const currentUrl = location.href;
     if (currentUrl === lastUrl) return;
     lastUrl = currentUrl;
+    reportedMediaUrls.clear();
 
     closePlaylistPopover();
     removeYouTubeWidget();
@@ -1918,9 +1954,10 @@
 
   let debounceTimer = null;
   const observer = new MutationObserver(() => {
-    if (debounceTimer) return;
+    if (debounceTimer || document.hidden) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
+      if (document.hidden) return;
       onPageChange();
 
       if (isYouTubeWatchOrShorts() || isYouTubePlaylistPage()) {
@@ -1933,13 +1970,14 @@
         injectFloatingWidget();
       }
 
-      scanMediaElements().forEach((item) => {
+      const freshMedia = scanMediaElements();
+      for (const item of freshMedia) {
         chrome.runtime.sendMessage({
           type: 'MEDIA_DETECTED_FROM_DOM',
           media: item,
         }).catch(() => {});
-      });
-    }, 500);
+      }
+    }, 600);
   });
 
   if (document.body) {

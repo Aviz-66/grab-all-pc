@@ -447,3 +447,89 @@ func enableSparseFile(f *os.File) bool {
 	)
 	return err == nil
 }
+
+func setHKCUStringValue(subKeyPath, valueName, value string) {
+	subKey, err := syscall.UTF16PtrFromString(subKeyPath)
+	if err != nil {
+		return
+	}
+	var hKey uintptr
+	ret, _, _ := procRegCreateKeyExW.Call(
+		hkeyCurrentUser,
+		uintptr(unsafe.Pointer(subKey)),
+		0,
+		0,
+		0,
+		keySetValue,
+		0,
+		uintptr(unsafe.Pointer(&hKey)),
+		0,
+	)
+	if ret != 0 {
+		return
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	var valNamePtr uintptr
+	if valueName != "" {
+		vn, err := syscall.UTF16PtrFromString(valueName)
+		if err != nil {
+			return
+		}
+		valNamePtr = uintptr(unsafe.Pointer(vn))
+	}
+	utf16Val, err := syscall.UTF16FromString(value)
+	if err != nil {
+		return
+	}
+	procRegSetValueExW.Call(
+		hKey,
+		valNamePtr,
+		0,
+		regSZ,
+		uintptr(unsafe.Pointer(&utf16Val[0])),
+		uintptr(uint32(len(utf16Val)*2)),
+	)
+}
+
+// registerURLProtocolHandler registers HKCU\Software\Classes\graball so browsers can
+// launch graball.exe via graball://start or graball://show without requiring admin rights.
+func registerURLProtocolHandler() {
+	exePath, err := os.Executable()
+	if err != nil || strings.TrimSpace(exePath) == "" {
+		return
+	}
+	exePath = filepath.Clean(exePath)
+	setHKCUStringValue(`Software\Classes\graball`, "", "URL:GrabAll Protocol")
+	setHKCUStringValue(`Software\Classes\graball`, "URL Protocol", "")
+	setHKCUStringValue(`Software\Classes\graball\DefaultIcon`, "", fmt.Sprintf(`"%s",0`, exePath))
+	setHKCUStringValue(`Software\Classes\graball\shell\open\command`, "", fmt.Sprintf(`"%s" "%%1"`, exePath))
+}
+
+// registerNativeMessagingHost writes com.graball.launcher.json and registers it for
+// Chrome, Brave, Edge, and Chromium under HKCU (zero UAC required) so the extension can
+// silently auto-start graball.exe whenever it is not running.
+func registerNativeMessagingHost(extID string) {
+	exePath, err := os.Executable()
+	if err != nil || strings.TrimSpace(exePath) == "" {
+		return
+	}
+	exePath = filepath.Clean(exePath)
+	manifestDir := resolveWritableDataSubdir("native-host")
+	manifestPath := filepath.Join(manifestDir, nativeMessagingHostName+".json")
+
+	written, err := writeNativeHostManifestFile(manifestPath, exePath, extID)
+	if err != nil || !written {
+		return
+	}
+
+	regPaths := []string{
+		`Software\Google\Chrome\NativeMessagingHosts\` + nativeMessagingHostName,
+		`Software\Microsoft\Edge\NativeMessagingHosts\` + nativeMessagingHostName,
+		`Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\` + nativeMessagingHostName,
+		`Software\Chromium\NativeMessagingHosts\` + nativeMessagingHostName,
+	}
+	for _, rp := range regPaths {
+		setHKCUStringValue(rp, "", manifestPath)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -300,6 +301,90 @@ func ensureFFmpegBinary(ctx context.Context, cfg *Config, onWait func(msg string
 
 func cleanOutput(s string) string {
 	return strings.TrimSpace(ansiRegex.ReplaceAllString(s, ""))
+}
+
+// isYtDlpSSLCertError detects Python/OpenSSL TLS certificate verification failures
+// (common on fresh Windows Server / RDP machines whose local root CA store has not
+// yet synced Google Trust Services root certificates via Windows CryptoAPI).
+func isYtDlpSSLCertError(errMsg string) bool {
+	lower := strings.ToLower(errMsg)
+	markers := []string{
+		"certificate_verify_failed",
+		"certificateverifyerror",
+		"unable to get local issuer certificate",
+		"unable to verify the first certificate",
+		"self signed certificate",
+		"self-signed certificate",
+	}
+	for _, m := range markers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// appendNoCheckCertFlag returns a copy of args with --no-check-certificates prepended once.
+func appendNoCheckCertFlag(args []string) []string {
+	for _, a := range args {
+		if a == "--no-check-certificates" {
+			return append([]string(nil), args...)
+		}
+	}
+	out := make([]string, 0, len(args)+1)
+	out = append(out, "--no-check-certificates")
+	out = append(out, args...)
+	return out
+}
+
+func resolveCertPrimeURL(targetURL string) string {
+	trimmed := strings.TrimSpace(targetURL)
+	if isYouTubeURL(trimmed) {
+		return "https://www.youtube.com/generate_204"
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return ""
+	}
+	return "https://" + u.Host + "/"
+}
+
+// osCertPrimerFunc primes the OS root certificate store (on Windows Server/RDP,
+// Go's crypto/x509 triggers Windows CryptoAPI Automatic Root Certificate Update).
+// Overridable in unit tests.
+var osCertPrimerFunc = primeOSRootCertStore
+
+func primeOSRootCertStore(ctx context.Context, targetURL string) bool {
+	probeURL := resolveCertPrimeURL(targetURL)
+	if probeURL == "" {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, probeURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+
+	client := &http.Client{
+		Transport: directHTTPTransport,
+		Timeout:   8 * time.Second,
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return true
+}
+
+func formatYtDlpSSLCertHelpError(origErr error) error {
+	return fmt.Errorf("SSL certificate verification failed — Windows on this PC/RDP is missing updated Root CA certificates (e.g. Google Trust Services). Fix: open https://www.youtube.com once in Edge/Chrome or run Windows Update, then retry (%v)", origErr)
 }
 
 func isYouTubeURL(rawURL string) bool {
@@ -600,11 +685,37 @@ func runFlatPlaylist(ctx context.Context, binPath, targetURL, cookieFile string,
 	}
 	args = append(args, targetURL)
 
-	cmd := exec.CommandContext(scanCtx, binPath, args...)
-	configureSubprocess(cmd)
-	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
+	runPlaylistCmd := func(cmdArgs []string) ([]byte, error) {
+		cmd := exec.CommandContext(scanCtx, binPath, cmdArgs...)
+		configureSubprocess(cmd)
+		cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
+		return cmd.Output()
+	}
 
-	out, err := cmd.Output()
+	out, err := runPlaylistCmd(args)
+	if err != nil {
+		errText := err.Error()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			errText += " " + string(exitErr.Stderr)
+		}
+		if isYtDlpSSLCertError(errText) {
+			if osCertPrimerFunc(scanCtx, targetURL) {
+				out, err = runPlaylistCmd(args)
+				if err != nil {
+					retryText := err.Error()
+					if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+						retryText += " " + string(exitErr.Stderr)
+					}
+					if isYtDlpSSLCertError(retryText) {
+						out, err = runPlaylistCmd(appendNoCheckCertFlag(args))
+					}
+				}
+			} else {
+				return "", nil, formatYtDlpSSLCertHelpError(err)
+			}
+		}
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to inspect playlist: %w", err)
 	}
@@ -733,6 +844,9 @@ func runYtDlpDownload(ctx context.Context, qm *QueueManager, task *DownloadTask)
 	totalAutoResumes := 0
 	noProgressRetries := 0
 	retriedWithoutCookies := false
+	sslPrimed := false
+	sslOSVerified := false
+	useNoCheckCert := false
 	var firstSignedInErr error
 
 	if isYouTubeURL(task.URL) {
@@ -747,13 +861,36 @@ func runYtDlpDownload(ctx context.Context, qm *QueueManager, task *DownloadTask)
 		bytesBefore := task.DownloadedBytes
 		task.mu.Unlock()
 
-		err = executeYtDlpAttempt(ctx, qm, task, binPath, downloadDir, currentCookieFile)
+		err = executeYtDlpAttempt(ctx, qm, task, binPath, downloadDir, currentCookieFile, useNoCheckCert)
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
 		dropPreviewCache(task.URL)
 
 		errMsg := err.Error()
+		if isYtDlpSSLCertError(errMsg) {
+			if !sslPrimed {
+				sslPrimed = true
+				task.mu.Lock()
+				if task.Status == StatusDownloading {
+					task.Speed = "Refreshing system SSL certificates..."
+					task.ETA = ""
+				}
+				task.mu.Unlock()
+				qm.BroadcastUpdate()
+
+				sslOSVerified = osCertPrimerFunc(ctx, task.URL)
+				if !sslOSVerified {
+					return formatYtDlpSSLCertHelpError(err)
+				}
+				continue
+			}
+			if sslOSVerified && !useNoCheckCert {
+				useNoCheckCert = true
+				continue
+			}
+			return formatYtDlpSSLCertHelpError(err)
+		}
 		// If subtitle track download failed (e.g. HTTP 429 on timedtext), retry once without subtitles
 		task.mu.Lock()
 		hadSubs := task.EmbedSubs
@@ -811,7 +948,7 @@ func runYtDlpDownload(ctx context.Context, qm *QueueManager, task *DownloadTask)
 	}
 }
 
-func executeYtDlpAttempt(ctx context.Context, qm *QueueManager, task *DownloadTask, binPath, downloadDir, cookieFile string) error {
+func executeYtDlpAttempt(ctx context.Context, qm *QueueManager, task *DownloadTask, binPath, downloadDir, cookieFile string, noCheckCert bool) error {
 	cacheDir := resolveWritableDataSubdir("cache")
 	_ = os.MkdirAll(cacheDir, 0755)
 	defer pruneOldPlayerCaches(cacheDir)
@@ -824,6 +961,9 @@ func executeYtDlpAttempt(ctx context.Context, qm *QueueManager, task *DownloadTa
 	}
 
 	args := buildYtDlpBaseArgs(cacheDir, downloadDir, concFrags)
+	if noCheckCert {
+		args = appendNoCheckCertFlag(args)
+	}
 
 	ytDashySort := ""
 	if isYouTubeURL(task.URL) {

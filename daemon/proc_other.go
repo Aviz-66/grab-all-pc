@@ -102,3 +102,7 @@ func syncInstalledAppVersionRegistry(ver string) {}
 func enableSparseFile(f *os.File) bool {
 	return f != nil
 }
+
+func registerURLProtocolHandler() {}
+
+func registerNativeMessagingHost(extID string) {}

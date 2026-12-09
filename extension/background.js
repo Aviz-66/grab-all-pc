@@ -159,7 +159,7 @@ chrome.webRequest.onBeforeRequest.addListener(
       }
     }
   },
-  { urls: ['<all_urls>'] }
+  { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] }
 );
 
 // Clean up tab media cache when tab is closed
@@ -198,6 +198,106 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
     console.error('Failed to intercept download:', err);
   }
 });
+
+const NATIVE_HOST_NAME = 'com.graball.launcher';
+let activeLaunchPromise = null;
+
+async function isDaemonOnline(daemonUrl, timeoutMs = 1200) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${daemonUrl}/api/ping`, { signal: controller.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function launchViaNativeHost(showWindow = false) {
+  return new Promise((resolve) => {
+    if (!chrome.runtime || typeof chrome.runtime.sendNativeMessage !== 'function') {
+      resolve(false);
+      return;
+    }
+    try {
+      chrome.runtime.sendNativeMessage(
+        NATIVE_HOST_NAME,
+        { action: 'launch', show: Boolean(showWindow) },
+        (resp) => {
+          if (chrome.runtime.lastError || !resp || !resp.ok) {
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        }
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function launchViaProtocolHandler(showWindow = false) {
+  const protoUrl = showWindow ? 'graball://show' : 'graball://start';
+  try {
+    const tab = await chrome.tabs.create({ url: protoUrl, active: false });
+    if (tab && tab.id) {
+      setTimeout(() => {
+        chrome.tabs.get(tab.id, (cur) => {
+          if (chrome.runtime.lastError || !cur) return;
+          const u = String(cur.url || cur.pendingUrl || '');
+          if (u === '' || u === 'about:blank' || u.startsWith('graball://')) {
+            chrome.tabs.remove(tab.id).catch(() => {});
+          }
+        });
+      }, 2500);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Automatically launch graball.exe (silently via Native Messaging, falling back to graball://)
+// and wait until its local HTTP server responds to /api/ping.
+async function ensureDaemonRunning(daemonUrl, { showWindow = false } = {}) {
+  const cleanUrl = (daemonUrl || DEFAULT_CONFIG.daemonUrl).replace(/\/+$/, '');
+  if (await isDaemonOnline(cleanUrl, 800)) {
+    return true;
+  }
+
+  if (activeLaunchPromise) {
+    return await activeLaunchPromise;
+  }
+
+  activeLaunchPromise = (async () => {
+    let triggered = await launchViaNativeHost(showWindow);
+    if (!triggered) {
+      triggered = await launchViaProtocolHandler(showWindow);
+    }
+    if (!triggered) {
+      return false;
+    }
+
+    const deadline = Date.now() + 7500;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (await isDaemonOnline(cleanUrl, 800)) {
+        await autoPairToken(cleanUrl);
+        return true;
+      }
+    }
+    return false;
+  })();
+
+  try {
+    return await activeLaunchPromise;
+  } finally {
+    activeLaunchPromise = null;
+  }
+}
 
 // Auto-pair extension with local GrabAll app (zero manual token copy-pasting)
 async function autoPairToken(daemonUrl) {
@@ -384,29 +484,36 @@ async function sendToDaemon({
     cookies: cookies,
   };
 
-  let response = await fetch(`${daemonUrl}/api/add`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Daemon-Token': token,
-      'X-GrabAll-Ext': chrome.runtime.id || 'graball-mv3',
-    },
-    body: JSON.stringify(payload),
-  });
+  const postAdd = async (tok) =>
+    fetch(`${daemonUrl}/api/add`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Daemon-Token': tok,
+        'X-GrabAll-Ext': chrome.runtime.id || 'graball-mv3',
+      },
+      body: JSON.stringify(payload),
+    });
+
+  let response;
+  try {
+    response = await postAdd(token);
+  } catch (netErr) {
+    // GrabAll is not running — silently launch graball.exe and retry automatically!
+    const started = await ensureDaemonRunning(daemonUrl, { showWindow: false });
+    if (!started) {
+      throw netErr;
+    }
+    const freshCfg = await chrome.storage.local.get(DEFAULT_CONFIG);
+    token = freshCfg.authToken || (await autoPairToken(daemonUrl));
+    response = await postAdd(token);
+  }
 
   // If token rotated or missing, auto-pair once and retry transparently
   if (response.status === 401) {
     const refreshed = await autoPairToken(daemonUrl);
     if (refreshed) {
-      response = await fetch(`${daemonUrl}/api/add`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Daemon-Token': refreshed,
-          'X-GrabAll-Ext': chrome.runtime.id || 'graball-mv3',
-        },
-        body: JSON.stringify(payload),
-      });
+      response = await postAdd(refreshed);
     }
   }
 
@@ -419,7 +526,7 @@ async function sendToDaemon({
 }
 
 // Reusable authenticated RPC helper for popup / background daemon requests.
-async function daemonRequest(path, { method = 'GET', body = null } = {}) {
+async function daemonRequest(path, { method = 'GET', body = null, autoLaunch = false, showWindow = false } = {}) {
   const cfg = await chrome.storage.local.get(DEFAULT_CONFIG);
   const daemonUrl = (cfg.daemonUrl || DEFAULT_CONFIG.daemonUrl).replace(/\/+$/, '');
   let token = cfg.authToken || '';
@@ -439,11 +546,29 @@ async function daemonRequest(path, { method = 'GET', body = null } = {}) {
   };
 
   const payloadStr = body !== null ? JSON.stringify(body) : undefined;
-  let res = await fetch(`${daemonUrl}${path}`, {
-    method,
-    headers: buildHeaders(token),
-    body: payloadStr,
-  });
+  let res;
+  try {
+    res = await fetch(`${daemonUrl}${path}`, {
+      method,
+      headers: buildHeaders(token),
+      body: payloadStr,
+    });
+  } catch (netErr) {
+    if (!autoLaunch) {
+      throw netErr;
+    }
+    const started = await ensureDaemonRunning(daemonUrl, { showWindow });
+    if (!started) {
+      throw netErr;
+    }
+    const freshCfg = await chrome.storage.local.get(DEFAULT_CONFIG);
+    token = freshCfg.authToken || (await autoPairToken(daemonUrl));
+    res = await fetch(`${daemonUrl}${path}`, {
+      method,
+      headers: buildHeaders(token),
+      body: payloadStr,
+    });
+  }
 
   if (res.status === 401) {
     const refreshed = await autoPairToken(daemonUrl);
@@ -527,6 +652,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const cookies = await collectBrowserCookies(message.payload?.url, message.payload?.pageUrl, storeId);
         const res = await daemonRequest('/api/media/preview', {
           method: 'POST',
+          autoLaunch: true,
           body: {
             url: message.payload?.url || '',
             videoCodec: message.payload?.videoCodec || 'h264',
@@ -546,51 +672,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'PREVIEW_PLAYLIST') {
     (async () => {
       try {
-        const config = await chrome.storage.local.get(DEFAULT_CONFIG);
-        const daemonUrl = config.daemonUrl || 'http://127.0.0.1:17890';
-        let token = config.authToken || '';
-        if (!token) {
-          token = await autoPairToken(daemonUrl);
-        }
         const storeId = message.payload?.storeId || sender?.tab?.cookieStoreId || null;
         const cookies = await collectBrowserCookies(message.payload?.url, message.payload?.pageUrl, storeId);
-        const body = JSON.stringify({
-          url: message.payload?.url || '',
-          title: message.payload?.title || '',
-          playlistStart: Number(message.payload?.playlistStart) || 1,
-          playlistEnd: Number(message.payload?.playlistEnd) || 0,
-          playlistCount: Number(message.payload?.playlistCount) || 0,
-          userAgent: navigator.userAgent,
-          referer: message.payload?.pageUrl || '',
-          cookies,
-        });
-        let res = await fetch(`${daemonUrl}/api/playlist/preview`, {
+        const res = await daemonRequest('/api/playlist/preview', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Daemon-Token': token,
-            'X-GrabAll-Ext': chrome.runtime.id || 'graball-mv3',
+          autoLaunch: true,
+          body: {
+            url: message.payload?.url || '',
+            title: message.payload?.title || '',
+            playlistStart: Number(message.payload?.playlistStart) || 1,
+            playlistEnd: Number(message.payload?.playlistEnd) || 0,
+            playlistCount: Number(message.payload?.playlistCount) || 0,
+            userAgent: navigator.userAgent,
+            referer: message.payload?.pageUrl || '',
+            cookies,
           },
-          body,
         });
-        if (res.status === 401) {
-          token = await autoPairToken(daemonUrl);
-          res = await fetch(`${daemonUrl}/api/playlist/preview`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Daemon-Token': token,
-              'X-GrabAll-Ext': chrome.runtime.id || 'graball-mv3',
-            },
-            body,
-          });
-        }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          sendResponse({ success: false, error: data.error || `HTTP ${res.status}` });
-          return;
-        }
-        sendResponse({ success: true, data });
+        sendResponse({ success: true, data: res.data });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
       }
@@ -734,11 +832,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'LAUNCH_GRABALL') {
+    chrome.storage.local.get(DEFAULT_CONFIG).then(async (config) => {
+      const daemonUrl = (config.daemonUrl || DEFAULT_CONFIG.daemonUrl).replace(/\/+$/, '');
+      const ok = await ensureDaemonRunning(daemonUrl, { showWindow: Boolean(message.showWindow) });
+      sendResponse({ success: ok, daemonUrl });
+    });
+    return true;
+  }
+
   if (message.type === 'OPEN_GRABALL_APP') {
     chrome.storage.local.get(DEFAULT_CONFIG).then(async (config) => {
       const daemonUrl = (config.daemonUrl || 'http://127.0.0.1:17890').replace(/\/+$/, '');
       try {
-        const res = await daemonRequest('/api/show-window', { method: 'POST', body: {} });
+        const res = await daemonRequest('/api/show-window', {
+          method: 'POST',
+          body: {},
+          autoLaunch: true,
+          showWindow: true,
+        });
         sendResponse({
           success: true,
           nativeGui: Boolean(res.data?.nativeGui),

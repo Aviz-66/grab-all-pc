@@ -92,6 +92,7 @@ func isFatalYtDlpProbeError(errMsg string) bool {
 		"premieres in",
 		"not a bot",
 		"unsupported url",
+		"missing updated root ca certificates",
 	}
 	for _, m := range markers {
 		if strings.Contains(lower, m) {
@@ -516,7 +517,39 @@ func buildYtDlpProbeArgs(cacheDir, downloadDir, customFile, quality, videoCodec,
 	return args
 }
 
+func extractURLFromYtDlpArgs(args []string) string {
+	for i := len(args) - 1; i >= 0; i-- {
+		a := strings.TrimSpace(args[i])
+		if strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://") {
+			return a
+		}
+	}
+	return ""
+}
+
 func runYtDlpJSONCommand(ctx context.Context, binPath string, args []string) (*ytDlpInfoJSON, error) {
+	info, err := runYtDlpJSONCommandOnce(ctx, binPath, args)
+	if err == nil || ctx.Err() != nil || !isYtDlpSSLCertError(err.Error()) {
+		return info, err
+	}
+
+	targetURL := extractURLFromYtDlpArgs(args)
+	if !osCertPrimerFunc(ctx, targetURL) {
+		return nil, formatYtDlpSSLCertHelpError(err)
+	}
+
+	// Retry with full TLS verification first now that Windows CryptoAPI had a chance to install Root CAs.
+	info, err = runYtDlpJSONCommandOnce(ctx, binPath, args)
+	if err == nil || ctx.Err() != nil || !isYtDlpSSLCertError(err.Error()) {
+		return info, err
+	}
+
+	// Target host was cryptographically verified by the OS TLS stack above, but Python's bundled OpenSSL
+	// inside yt-dlp still failed local issuer lookup: retry once with --no-check-certificates.
+	return runYtDlpJSONCommandOnce(ctx, binPath, appendNoCheckCertFlag(args))
+}
+
+func runYtDlpJSONCommandOnce(ctx context.Context, binPath string, args []string) (*ytDlpInfoJSON, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 

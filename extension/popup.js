@@ -527,7 +527,11 @@ if (typeof document !== 'undefined') {
 
     const segEl = card.querySelector('.dl-seg-container');
     if (segEl) {
-      segEl.innerHTML = renderSegmentStripHtml(task);
+      const segHtml = renderSegmentStripHtml(task);
+      if (segEl.dataset.prevHtml !== segHtml) {
+        segEl.dataset.prevHtml = segHtml;
+        segEl.innerHTML = segHtml;
+      }
     }
 
     const sizeStr =
@@ -621,6 +625,11 @@ if (typeof document !== 'undefined') {
       }
     }
 
+    // Skip rebuilding hidden Downloads tab cards while user is on Capture or Settings tab
+    if (currentTab !== 'downloads') {
+      return;
+    }
+
     // Update summary bar in Downloads tab
     const summaryEl = document.getElementById('dl-summary-text');
     if (summaryEl) {
@@ -648,9 +657,26 @@ if (typeof document !== 'undefined') {
       const emptyDiv = document.createElement('div');
       emptyDiv.className = 'dl-empty';
       emptyDiv.innerHTML =
-        '<span>GrabAll app is not running or reachable.</span>' +
-        '<button type="button" class="btn btn-secondary dl-retry-btn">↻ Retry Connection</button>';
-      emptyDiv.querySelector('.dl-retry-btn')?.addEventListener('click', () => {
+        '<span>GrabAll app is not running.</span>' +
+        '<div style="display:flex;gap:6px;">' +
+        '<button type="button" class="btn btn-primary dl-retry-btn dl-launch-btn">⚡ Launch GrabAll</button>' +
+        '<button type="button" class="btn btn-secondary dl-retry-btn dl-reconnect-btn">↻ Retry</button>' +
+        '</div>';
+      emptyDiv.querySelector('.dl-launch-btn')?.addEventListener('click', (ev) => {
+        const b = ev.currentTarget;
+        b.disabled = true;
+        b.textContent = '⏳ Starting...';
+        chrome.runtime.sendMessage({ type: 'LAUNCH_GRABALL', showWindow: false }, (res) => {
+          if (res && res.success) {
+            checkDaemonStatus();
+          } else {
+            b.disabled = false;
+            b.textContent = '⚡ Launch GrabAll';
+            showAlert('Could not auto-start GrabAll — please open graball.exe once first.', true);
+          }
+        });
+      });
+      emptyDiv.querySelector('.dl-reconnect-btn')?.addEventListener('click', () => {
         checkDaemonStatus();
       });
       listEl.appendChild(emptyDiv);
@@ -1166,21 +1192,38 @@ if (typeof document !== 'undefined') {
       checkDaemonStatus();
     });
 
-    // Open GrabAll Window (or Web Dashboard fallback on Linux/macOS)
-    document.getElementById('btn-open-dashboard').addEventListener('click', () => {
+    // Open GrabAll Window (auto-launches graball.exe if closed, or Web Dashboard fallback on Linux/macOS)
+    document.getElementById('btn-open-dashboard').addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const prevTxt = btn.textContent;
+      if (!daemonOnline) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Starting GrabAll...';
+      }
       chrome.runtime.sendMessage({ type: 'OPEN_GRABALL_APP' }, async (res) => {
-        if (res && res.nativeGui) {
+        btn.disabled = false;
+        btn.textContent = prevTxt;
+        if (res && res.success && res.nativeGui) {
           window.close();
-        } else {
+        } else if (res && res.success) {
           const cfg = await chrome.storage.local.get({ daemonUrl: 'http://127.0.0.1:17890' });
           chrome.tabs.create({ url: res?.daemonUrl || cfg.daemonUrl });
+        } else {
+          showAlert('Could not start GrabAll — please launch graball.exe once first.', true);
         }
       });
     });
   }
 
   function sendDownload(url, title, engine, quality, playlist = false, playlistStart = 1, playlistCount = 0, speedMode = 'turbo', videoCodec = 'h264') {
-    showAlert(playlist ? 'Scanning playlist...' : 'Sending to GrabAll...', false);
+    showAlert(
+      !daemonOnline
+        ? 'Starting GrabAll & queuing download...'
+        : playlist
+          ? 'Scanning playlist...'
+          : 'Sending to GrabAll...',
+      false
+    );
     const embedSubs = document.getElementById('check-embed-subs')?.checked || false;
     const subLangs = (document.getElementById('input-sub-langs')?.value || 'en').trim() || 'en';
     const embedChapters = document.getElementById('check-embed-chapters')?.checked || false;
@@ -1217,7 +1260,11 @@ if (typeof document !== 'undefined') {
         } else {
           showAlert('Download queued successfully!', false);
         }
-        fetchQueueOnce();
+        if (!daemonOnline) {
+          checkDaemonStatus();
+        } else {
+          fetchQueueOnce();
+        }
         switchTab('downloads');
       }
     );

@@ -545,3 +545,65 @@ func TestMergeProgressAndFailurePreservesStreams(t *testing.T) {
 		t.Errorf("expected live non-zero merge %% status in task.Speed, observed: %v", observedSpeeds)
 	}
 }
+
+func TestYtDlpSSLCertRecoveryAndRootPriming(t *testing.T) {
+	rdpErr := "ERROR: [youtube] 0Nji_aQNcJM: Unable to download API page: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1085)"
+	if !isYtDlpSSLCertError(rdpErr) {
+		t.Fatalf("expected isYtDlpSSLCertError to detect Windows RDP SSL error")
+	}
+	if isYtDlpSSLCertError("ERROR: Video unavailable") {
+		t.Fatalf("did not expect non-SSL error to trigger SSL recovery")
+	}
+	if got := resolveCertPrimeURL("https://www.youtube.com/watch?v=0Nji_aQNcJM"); got != "https://www.youtube.com/generate_204" {
+		t.Fatalf("unexpected YouTube prime URL: %q", got)
+	}
+	if got := resolveCertPrimeURL("https://vimeo.com/123456"); got != "https://vimeo.com/" {
+		t.Fatalf("unexpected generic prime URL: %q", got)
+	}
+
+	tmpDir := t.TempDir()
+	fakeYt := filepath.Join(tmpDir, "fake_ytdlp.sh")
+	script := `#!/bin/sh
+has_nocheck=0
+for arg in "$@"; do
+  if [ "$arg" = "--no-check-certificates" ]; then
+    has_nocheck=1
+  fi
+done
+if [ "$has_nocheck" -eq 1 ]; then
+  echo '{"id":"0Nji_aQNcJM","title":"Recovered RDP Video","url":"https://cdn.example/v.mp4","ext":"mp4","protocol":"https"}'
+  exit 0
+fi
+echo "ERROR: [youtube] 0Nji_aQNcJM: Unable to download API page: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1085)" >&2
+exit 1
+`
+	if err := os.WriteFile(fakeYt, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	origPrimer := osCertPrimerFunc
+	defer func() { osCertPrimerFunc = origPrimer }()
+
+	// Case 1: OS TLS verification succeeds -> retries once normally, then falls back to --no-check-certificates safely.
+	primerCalls := 0
+	osCertPrimerFunc = func(ctx context.Context, targetURL string) bool {
+		primerCalls++
+		return true
+	}
+	info, err := runYtDlpJSONCommand(context.Background(), fakeYt, []string{"--dump-single-json", "https://www.youtube.com/watch?v=0Nji_aQNcJM"})
+	if err != nil {
+		t.Fatalf("expected SSL recovery to succeed when OS verified target host, got err: %v", err)
+	}
+	if info == nil || info.ID != "0Nji_aQNcJM" || primerCalls != 1 {
+		t.Fatalf("unexpected recovery result: info=%+v primerCalls=%d", info, primerCalls)
+	}
+
+	// Case 2: OS TLS verification fails -> must NOT blindly bypass TLS; returns actionable Root CA help error.
+	osCertPrimerFunc = func(ctx context.Context, targetURL string) bool {
+		return false
+	}
+	_, err = runYtDlpJSONCommand(context.Background(), fakeYt, []string{"--dump-single-json", "https://www.youtube.com/watch?v=0Nji_aQNcJM"})
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "missing updated root ca certificates") {
+		t.Fatalf("expected helpful Root CA error when OS primer fails, got: %v", err)
+	}
+}
