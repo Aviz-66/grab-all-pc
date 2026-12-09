@@ -293,8 +293,9 @@ const (
 	cmdTaskSwitchTurbo   = 1026
 	cmdOpenWeb           = 1030
 	cmdAbout             = 1031
-	cmdCheckUpdate       = 1032
-	cmdCheckYtDlpUpdate  = 1033
+	cmdCheckUpdate           = 1032
+	cmdCheckYtDlpUpdate      = 1033
+	cmdToggleAutoUpdateYtDlp = 1034
 	cmdShowMain          = 1040
 	cmdToolsMenu         = 1041
 	cmdGlobalLimit0      = 1050
@@ -1618,8 +1619,18 @@ func (g *winAppGUI) initAndRunMessageLoop(startInTray bool) {
 	}()
 	go func() {
 		time.Sleep(9 * time.Second)
-		if g.cfg.GetAutoCheckUpdates() {
+		if g.cfg.GetAutoCheckUpdates() || g.cfg.GetAutoUpdateYtDlp() {
 			g.checkForYtDlpUpdate(false, startInTray)
+		}
+		ticker := time.NewTicker(12 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			if g.quitting {
+				return
+			}
+			if g.cfg.GetAutoUpdateYtDlp() {
+				g.checkForYtDlpUpdate(false, true)
+			}
 		}
 	}()
 
@@ -1684,6 +1695,7 @@ func (g *winAppGUI) buildMainMenu() uintptr {
 	procAppendMenuW.Call(hOpt, mfString, cmdToggleStartup, uintptr(unsafe.Pointer(utf16Ptr("Start GrabAll Automatically with Windows"))))
 	procAppendMenuW.Call(hOpt, mfString, cmdTogglePopup, uintptr(unsafe.Pointer(utf16Ptr("Show Download Progress Popup on New Downloads"))))
 	procAppendMenuW.Call(hOpt, mfString, cmdToggleAutoUpdate, uintptr(unsafe.Pointer(utf16Ptr("Automatically Check for GrabAll & yt-dlp Updates on Startup"))))
+	procAppendMenuW.Call(hOpt, mfString, cmdToggleAutoUpdateYtDlp, uintptr(unsafe.Pointer(utf16Ptr("Automatically Keep yt-dlp Updated in Background (When Idle)"))))
 	procAppendMenuW.Call(hOpt, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hOpt, mfString, cmdConc1, uintptr(unsafe.Pointer(utf16Ptr("Max Concurrent Downloads: 1"))))
 	procAppendMenuW.Call(hOpt, mfString, cmdConc2, uintptr(unsafe.Pointer(utf16Ptr("Max Concurrent Downloads: 2"))))
@@ -1727,6 +1739,12 @@ func (g *winAppGUI) refreshOptionMenuChecks() {
 		procCheckMenuItem.Call(g.hMenuOpt, cmdToggleAutoUpdate, mfByCommand|mfChecked)
 	} else {
 		procCheckMenuItem.Call(g.hMenuOpt, cmdToggleAutoUpdate, mfByCommand|mfUnchecked)
+	}
+
+	if g.cfg.GetAutoUpdateYtDlp() {
+		procCheckMenuItem.Call(g.hMenuOpt, cmdToggleAutoUpdateYtDlp, mfByCommand|mfChecked)
+	} else {
+		procCheckMenuItem.Call(g.hMenuOpt, cmdToggleAutoUpdateYtDlp, mfByCommand|mfUnchecked)
 	}
 
 	conc := g.cfg.GetMaxConcurrent()
@@ -3973,6 +3991,10 @@ func (g *winAppGUI) handleCommand(cmdID uintptr) {
 		g.cfg.SetAutoCheckUpdates(!g.cfg.GetAutoCheckUpdates())
 		g.refreshOptionMenuChecks()
 
+	case cmdToggleAutoUpdateYtDlp:
+		g.cfg.SetAutoUpdateYtDlp(!g.cfg.GetAutoUpdateYtDlp())
+		g.refreshOptionMenuChecks()
+
 	case cmdConc1, cmdConc2, cmdConc3, cmdConc4:
 		n := int(cmdID-cmdConc1) + 1
 		g.cfg.mu.Lock()
@@ -4876,6 +4898,11 @@ func (g *winAppGUI) checkForYtDlpUpdate(manual bool, startInTray bool) {
 	}
 
 	if !manual {
+		// Automatically update yt-dlp silently in the background when enabled, already installed, and idle.
+		if g.cfg.GetAutoUpdateYtDlp() && info.Installed && (g.qm == nil || g.qm.countDownloading() == 0) {
+			g.runYtDlpUpdateInstallLocked(false)
+			return
+		}
 		cur := info.CurrentVersion
 		if cur == "" {
 			cur = "not installed"

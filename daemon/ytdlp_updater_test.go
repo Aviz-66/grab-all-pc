@@ -280,3 +280,92 @@ func TestWriteCachedInfoJSONUniquePaths(t *testing.T) {
 		t.Fatalf("expected unique temp info paths for concurrent hybrid probes, got %q and %q", p1, p2)
 	}
 }
+
+func TestYtDlpAutoUpdateIfIdleAndStagedSwap(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg, err := LoadConfig(filepath.Join(tmpDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.GetAutoUpdateYtDlp() {
+		t.Fatalf("expected AutoUpdateYtDlp to default to true")
+	}
+
+	qm := NewQueueManager(cfg, filepath.Join(tmpDir, "queue.json"), nil)
+	defer qm.Stop()
+
+	fakeBin := filepath.Join(tmpDir, "yt-dlp")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 2026.01.01\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.YtDlpPath = fakeBin
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.06.01")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+
+	installCount := 0
+	u := NewYtDlpUpdater(nil)
+	u.latestPageURL = srv.URL + "/releases/latest"
+	u.latestAPIURL = srv.URL + "/api/latest"
+	u.versionFn = func(path string) string {
+		if installCount > 0 {
+			return "2026.06.01"
+		}
+		return "2026.01.01"
+	}
+	u.installFn = func(destDir string, onProgress func(stage string, downloaded, total int64)) (string, error) {
+		installCount++
+		return fakeBin, nil
+	}
+	u.prewarmFn = func(*Config) {}
+
+	// 1. Disabled in config -> must skip without installing
+	cfg.SetAutoUpdateYtDlp(false)
+	updated, _, err := u.AutoUpdateIfIdle(context.Background(), cfg, qm, nil)
+	if err != nil || updated || installCount != 0 {
+		t.Fatalf("expected AutoUpdateIfIdle to skip when disabled: updated=%v installs=%d err=%v", updated, installCount, err)
+	}
+
+	// 2. Enabled + active download -> must skip without interrupting
+	cfg.SetAutoUpdateYtDlp(true)
+	qm.tasksMu.Lock()
+	qm.tasks = append(qm.tasks, &DownloadTask{ID: "busy", Status: StatusDownloading})
+	qm.tasksMu.Unlock()
+	updated, _, err = u.AutoUpdateIfIdle(context.Background(), cfg, qm, nil)
+	if err != nil || updated || installCount != 0 {
+		t.Fatalf("expected AutoUpdateIfIdle to skip while downloads active: updated=%v installs=%d err=%v", updated, installCount, err)
+	}
+	qm.tasksMu.Lock()
+	qm.tasks = nil
+	qm.tasksMu.Unlock()
+
+	// 3. Enabled + idle -> must silently install update
+	updated, info, err := u.AutoUpdateIfIdle(context.Background(), cfg, qm, nil)
+	if err != nil || !updated || installCount != 1 {
+		t.Fatalf("expected AutoUpdateIfIdle to update when idle: updated=%v installs=%d err=%v", updated, installCount, err)
+	}
+	if info == nil || info.CurrentVersion != "2026.06.01" || info.UpdateAvailable {
+		t.Fatalf("unexpected post-update info: %+v", info)
+	}
+
+	// 4. Test atomic swapStagedYtDlpDir replaces existing files cleanly and removes backups
+	destDir := filepath.Join(tmpDir, "bin")
+	stageDir := filepath.Join(tmpDir, "stage")
+	_ = os.MkdirAll(destDir, 0755)
+	_ = os.MkdirAll(stageDir, 0755)
+	_ = os.WriteFile(filepath.Join(destDir, "yt-dlp.exe"), []byte("old-binary"), 0755)
+	_ = os.WriteFile(filepath.Join(stageDir, "yt-dlp.exe"), []byte("new-binary"), 0755)
+	if err := swapStagedYtDlpDir(stageDir, destDir); err != nil {
+		t.Fatalf("swapStagedYtDlpDir failed: %v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(destDir, "yt-dlp.exe"))
+	if string(got) != "new-binary" {
+		t.Fatalf("expected swapped binary content 'new-binary', got %q", string(got))
+	}
+	if _, err := os.Stat(filepath.Join(destDir, "yt-dlp.exe.bak")); !os.IsNotExist(err) {
+		t.Fatalf("expected .bak cleanup after successful staged swap")
+	}
+}

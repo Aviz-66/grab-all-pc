@@ -793,6 +793,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		ytInfo := s.ytdlpUpdater.Status(s.config)
 		hasFFmpeg := resolveFFmpegBinary(s.config) != ""
 		autoUpdates := s.config.GetAutoCheckUpdates()
+		autoUpdateYtDlp := s.config.GetAutoUpdateYtDlp()
 		ytSignedIn, ytCookieCount, ytCookiesAt := s.queue.YouTubeCookieStatus()
 		ytCookiesAtStr := ""
 		if !ytCookiesAt.IsZero() {
@@ -824,6 +825,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"ytDlpProgress":           ytInfo.Progress,
 			"ffmpegAvailable":         hasFFmpeg,
 			"autoCheckUpdates":        autoUpdates,
+			"autoUpdateYtDlp":         autoUpdateYtDlp,
 			"youtubeCookiesSynced":    ytSignedIn,
 			"youtubeCookiesCount":     ytCookieCount,
 			"youtubeCookiesUpdatedAt": ytCookiesAtStr,
@@ -845,6 +847,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			YtDlpPath        string `json:"ytDlpPath"`
 			FFmpegPath       string `json:"ffmpegPath"`
 			AutoCheckUpdates *bool  `json:"autoCheckUpdates"`
+			AutoUpdateYtDlp  *bool  `json:"autoUpdateYtDlp"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -879,6 +882,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if req.AutoCheckUpdates != nil {
 			val := *req.AutoCheckUpdates
 			s.config.AutoCheckUpdates = &val
+		}
+		if req.AutoUpdateYtDlp != nil {
+			val := *req.AutoUpdateYtDlp
+			s.config.AutoUpdateYtDlp = &val
 		}
 		s.config.mu.Unlock()
 

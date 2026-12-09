@@ -607,3 +607,32 @@ func (u *YtDlpUpdater) finishUpdateError(err error, onProgress func(*YtDlpUpdate
 	}
 	return &snap, err
 }
+
+// AutoUpdateIfIdle checks for a newer stable yt-dlp release and installs it silently
+// only when AutoUpdateYtDlp is enabled, yt-dlp is already installed, and 0 downloads are active.
+func (u *YtDlpUpdater) AutoUpdateIfIdle(ctx context.Context, cfg *Config, qm *QueueManager, onProgress func(*YtDlpUpdateInfo)) (bool, *YtDlpUpdateInfo, error) {
+	if cfg != nil && !cfg.GetAutoUpdateYtDlp() {
+		return false, nil, nil
+	}
+	if qm != nil && qm.countDownloading() > 0 {
+		return false, nil, nil
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	info, err := u.CheckForUpdate(checkCtx, cfg, false)
+	cancel()
+	if err != nil || info == nil || !info.Installed || !info.UpdateAvailable {
+		return false, info, err
+	}
+
+	// Re-check active downloads right before swapping binary
+	if qm != nil && qm.countDownloading() > 0 {
+		return false, info, nil
+	}
+
+	updatedInfo, err := u.Update(ctx, cfg, qm, false, onProgress)
+	if err != nil {
+		return false, updatedInfo, err
+	}
+	return true, updatedInfo, nil
+}

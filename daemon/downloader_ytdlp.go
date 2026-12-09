@@ -1829,9 +1829,27 @@ func DownloadYtDlpStandaloneWithProgress(destDir string, onProgress func(stage s
 			asset = "yt-dlp_win_arm64.zip"
 		}
 		zipURL := "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" + asset
-		if err := downloadAndExtractZipWithProgress(zipURL, destDir, 4*time.Minute, onProgress); err != nil {
+
+		// Extract into a staging folder first and verify yt-dlp.exe --version before
+		// replacing the user's existing working installation (safe atomic swap + rollback).
+		stageDir := filepath.Join(destDir, fmt.Sprintf(".ytdlp-stage-%d", time.Now().UnixNano()))
+		if err := os.MkdirAll(stageDir, 0755); err != nil {
+			return "", fmt.Errorf("failed to create yt-dlp staging dir: %w", err)
+		}
+		defer os.RemoveAll(stageDir)
+
+		if err := downloadAndExtractZipWithProgress(zipURL, stageDir, 4*time.Minute, onProgress); err != nil {
 			return "", err
 		}
+		stagedExe := filepath.Join(stageDir, "yt-dlp.exe")
+		if ver := readInstalledYtDlpVersion(stagedExe); ver == "" {
+			return "", fmt.Errorf("downloaded yt-dlp.exe failed verification (--version); keeping previous working copy")
+		}
+
+		if err := swapStagedYtDlpDir(stageDir, destDir); err != nil {
+			return "", err
+		}
+
 		targetPath := filepath.Join(destDir, "yt-dlp.exe")
 		if onProgress != nil {
 			onProgress("quickjs", 0, 0)
@@ -1848,12 +1866,23 @@ func DownloadYtDlpStandaloneWithProgress(destDir string, onProgress func(stage s
 	}
 
 	targetPath := filepath.Join(destDir, binName)
-	if err := downloadExecutableWithProgress(downloadURL, targetPath, 3*time.Minute, func(dl, tot int64) {
+	stagedPath := targetPath + ".staged"
+	_ = os.Remove(stagedPath)
+	if err := downloadExecutableWithProgress(downloadURL, stagedPath, 3*time.Minute, func(dl, tot int64) {
 		if onProgress != nil {
 			onProgress("downloading", dl, tot)
 		}
 	}); err != nil {
+		_ = os.Remove(stagedPath)
 		return "", err
+	}
+	if ver := readInstalledYtDlpVersion(stagedPath); ver == "" {
+		_ = os.Remove(stagedPath)
+		return "", fmt.Errorf("downloaded yt-dlp binary failed verification (--version); keeping previous working copy")
+	}
+	if err := renameFileWithRetry(stagedPath, targetPath, 4, 80*time.Millisecond); err != nil {
+		_ = os.Remove(stagedPath)
+		return "", fmt.Errorf("failed to install verified yt-dlp binary: %w", err)
 	}
 
 	if onProgress != nil {
@@ -1862,6 +1891,65 @@ func DownloadYtDlpStandaloneWithProgress(destDir string, onProgress func(stage s
 	_, _ = DownloadQuickJSStandalone(destDir)
 	_ = os.Remove(filepath.Join(destDir, ytDlpVersionMarkerName))
 	return targetPath, nil
+}
+
+// swapStagedYtDlpDir atomically swaps verified staged entries (yt-dlp.exe, _internal, etc.)
+// into destDir, rolling back to the previous working files if any rename fails.
+func swapStagedYtDlpDir(stageDir, destDir string) error {
+	entries, err := os.ReadDir(stageDir)
+	if err != nil {
+		return err
+	}
+	type swappedItem struct {
+		destPath string
+		bakPath  string
+		hadPrev  bool
+	}
+	var swapped []swappedItem
+
+	rollback := func() {
+		for i := len(swapped) - 1; i >= 0; i-- {
+			it := swapped[i]
+			_ = os.RemoveAll(it.destPath)
+			if it.hadPrev {
+				_ = renameFileWithRetry(it.bakPath, it.destPath, 5, 100*time.Millisecond)
+			}
+		}
+	}
+
+	for _, e := range entries {
+		name := e.Name()
+		src := filepath.Join(stageDir, name)
+		dst := filepath.Join(destDir, name)
+		bak := dst + ".bak"
+		_ = os.RemoveAll(bak)
+
+		hadPrev := false
+		if _, statErr := os.Stat(dst); statErr == nil {
+			if err := renameFileWithRetry(dst, bak, 6, 120*time.Millisecond); err != nil {
+				rollback()
+				return fmt.Errorf("could not replace %s (file in use): %w", name, err)
+			}
+			hadPrev = true
+		}
+
+		if err := renameFileWithRetry(src, dst, 6, 120*time.Millisecond); err != nil {
+			if hadPrev {
+				_ = renameFileWithRetry(bak, dst, 5, 100*time.Millisecond)
+			}
+			rollback()
+			return fmt.Errorf("failed to install %s: %w", name, err)
+		}
+		swapped = append(swapped, swappedItem{destPath: dst, bakPath: bak, hadPrev: hadPrev})
+	}
+
+	// Clean up backups after full swap succeeds
+	for _, it := range swapped {
+		if it.hadPrev {
+			_ = os.RemoveAll(it.bakPath)
+		}
+	}
+	return nil
 }
 
 // DownloadQuickJSStandalone fetches the tiny standalone QuickJS engine for yt-dlp EJS solving.

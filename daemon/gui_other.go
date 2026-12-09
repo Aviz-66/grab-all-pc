@@ -66,6 +66,17 @@ func runPlatformApp(cfg *Config, qm *QueueManager, srv *Server, startInTray bool
 		}()
 	}
 
+	if cfg.GetAutoUpdateYtDlp() && srv.ytdlpUpdater != nil {
+		go func() {
+			time.Sleep(10 * time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			if updated, info, err := srv.ytdlpUpdater.AutoUpdateIfIdle(ctx, cfg, qm, nil); err == nil && updated && info != nil {
+				fmt.Printf("  [+] yt-dlp auto-updated in background to v%s\n\n", info.CurrentVersion)
+			}
+		}()
+	}
+
 	go func() {
 		<-sigChan
 		fmt.Println("\n[*] Shutting down GrabAll gracefully...")

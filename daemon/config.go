@@ -58,6 +58,7 @@ type Config struct {
 	ShowProgressPopup   *bool  `json:"showProgressPopup,omitempty"`
 	FirstRunPromptShown bool   `json:"firstRunPromptShown,omitempty"`
 	AutoCheckUpdates    *bool  `json:"autoCheckUpdates,omitempty"`
+	AutoUpdateYtDlp     *bool  `json:"autoUpdateYtDlp,omitempty"`
 
 	mu         sync.RWMutex `json:"-"`
 	configPath string       `json:"-"`
@@ -241,6 +242,25 @@ func (c *Config) SetAutoCheckUpdates(v bool) {
 	c.mu.Lock()
 	val := v
 	c.AutoCheckUpdates = &val
+	c.mu.Unlock()
+	_ = c.Save()
+}
+
+// GetAutoUpdateYtDlp returns whether GrabAll silently updates yt-dlp in the background when idle.
+func (c *Config) GetAutoUpdateYtDlp() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.AutoUpdateYtDlp == nil {
+		return true
+	}
+	return *c.AutoUpdateYtDlp
+}
+
+// SetAutoUpdateYtDlp updates the automatic yt-dlp background update preference and saves config.
+func (c *Config) SetAutoUpdateYtDlp(v bool) {
+	c.mu.Lock()
+	val := v
+	c.AutoUpdateYtDlp = &val
 	c.mu.Unlock()
 	_ = c.Save()
 }
