@@ -1778,8 +1778,8 @@
 
       if (isDraggingWidget) return;
 
-      // Skip hover pill on YouTube Watch/Shorts where the inline GrabAll bar already sits cleanly under the player.
-      if (isYouTubeWatchOrShorts()) {
+      // Skip hover pill on YouTube Shorts where controls occupy top-right (Shorts uses the bottom-right floating pill).
+      if (isYouTubeHost() && location.pathname.startsWith('/shorts/')) {
         if (hoverWidget && hoverWidget.style.display !== 'none') {
           hoverWidget.style.display = 'none';
           hoveredVideo = null;
@@ -1829,11 +1829,14 @@
         }
         const videoChanged = hoveredVideo !== matched;
         const widgetHidden = !hoverWidget || hoverWidget.style.display === 'none';
+        const wantPlaylist = isYouTubeWatchOrShorts() && Boolean(getPlaylistId());
+        const playlistChanged = hoverPlBtn && (hoverPlBtn.style.display !== 'none') !== wantPlaylist;
+        const fsChanged = hoverWidget && hoverWidget.parentElement !== (document.fullscreenElement || document.body);
         if (videoChanged) {
           hoveredVideo = matched;
           hoverDragOffset = null;
         }
-        if (videoChanged || widgetHidden) {
+        if (videoChanged || widgetHidden || playlistChanged || fsChanged) {
           positionHoverWidget(matched);
         }
         revealHoverWidget();
@@ -1940,6 +1943,8 @@
     if (currentUrl === lastUrl) return;
     lastUrl = currentUrl;
     reportedMediaUrls.clear();
+    hoveredVideo = null;
+    hoverDragOffset = null;
 
     closePlaylistPopover();
     removeYouTubeWidget();
